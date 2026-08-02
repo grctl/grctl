@@ -180,7 +180,7 @@ func planTransition(_ context.Context, d ext.Directive, sn model.StateSnapshot, 
 	case ext.DirectiveKindStepPickedUp:
 		return record.StepPickedUp(d, currentState)
 	case ext.DirectiveKindEvent:
-		return record.EventStart(d, currentState, defaultTimeoutMS)
+		return record.StepStart(d, currentState, defaultTimeoutMS)
 	case ext.DirectiveKindStepTimeout:
 		return record.StepTimeout(d, currentState)
 	case ext.DirectiveKindComplete:

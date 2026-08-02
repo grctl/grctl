@@ -40,3 +40,25 @@ func TestStepPickedUp_MsgpackRoundTrip(t *testing.T) {
 	require.Equal(t, workerID, msg.WorkerID)
 	require.True(t, ts.Equal(msg.Timestamp), "expected %v, got %v", ts, msg.Timestamp)
 }
+
+func TestStartStepName_UsesRegisteredStep(t *testing.T) {
+	start := Start{Step: "initialize"}
+	require.Equal(t, "initialize", start.StepName())
+}
+
+func TestStepPayload_MsgpackRoundTrip(t *testing.T) {
+	original := Step{
+		Name:    "process",
+		Timeout: 3000,
+		Payload: map[string]any{"order_id": "order-1"},
+	}
+
+	data, err := msgpack.Marshal(&original)
+	require.NoError(t, err)
+
+	var decoded Step
+	require.NoError(t, msgpack.Unmarshal(data, &decoded))
+	require.Equal(t, original.Name, decoded.Name)
+	require.Equal(t, original.Timeout, decoded.Timeout)
+	require.Equal(t, original.Payload, decoded.Payload)
+}

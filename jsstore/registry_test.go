@@ -52,8 +52,7 @@ func orderType() ext.WorkflowTypeDef {
 	return ext.WorkflowTypeDef{
 		Type:      ext.WFType("order_wf"),
 		StartStep: "start",
-		Steps:     []string{"reserve", "charge"},
-		Events:    []ext.EventDef{{Name: "approve"}},
+		Steps:     []ext.StepDef{{Name: "start"}, {Name: "reserve"}, {Name: "charge"}, {Name: "approve", External: true}},
 		Queries:   []string{"status"},
 	}
 }
@@ -83,7 +82,7 @@ func (s *RegistryTestSuite) TestPutTypes_ReRegistrationOverwrites() {
 	s.Require().NoError(s.registry.PutTypes(ctx, "w:worker-1", []ext.WorkflowTypeDef{def}))
 
 	updated := def
-	updated.Steps = []string{"reserve", "charge", "ship"}
+	updated.Steps = []ext.StepDef{{Name: "start"}, {Name: "reserve"}, {Name: "charge"}, {Name: "ship"}, {Name: "approve", External: true}}
 	s.Require().NoError(s.registry.PutTypes(ctx, "w:worker-2", []ext.WorkflowTypeDef{updated}))
 
 	entry, err := s.registry.GetType(ctx, def.Type)
@@ -101,8 +100,8 @@ func (s *RegistryTestSuite) TestPutTypes_MultipleTypesAllPersist() {
 	ctx := context.Background()
 	defs := []ext.WorkflowTypeDef{
 		orderType(),
-		{Type: ext.WFType("payment_wf"), StartStep: "begin", Steps: []string{"authorize"}},
-		{Type: ext.WFType("shipping_wf"), StartStep: "pickup"},
+		{Type: ext.WFType("payment_wf"), StartStep: "begin", Steps: []ext.StepDef{{Name: "begin"}, {Name: "authorize"}}},
+		{Type: ext.WFType("shipping_wf"), StartStep: "pickup", Steps: []ext.StepDef{{Name: "pickup"}}},
 	}
 
 	s.Require().NoError(s.registry.PutTypes(ctx, "w:worker-1", defs))
@@ -117,9 +116,9 @@ func (s *RegistryTestSuite) TestPutTypes_AtomicBatchLeavesZeroOnFailure() {
 	// A workflow type containing whitespace yields an invalid NATS subject,
 	// causing the atomic batch to be rejected. No partial catalog must remain.
 	defs := []ext.WorkflowTypeDef{
-		{Type: ext.WFType("valid_first"), StartStep: "start"},
-		{Type: ext.WFType("invalid type with spaces"), StartStep: "start"},
-		{Type: ext.WFType("valid_last"), StartStep: "start"},
+		{Type: ext.WFType("valid_first"), StartStep: "start", Steps: []ext.StepDef{{Name: "start"}}},
+		{Type: ext.WFType("invalid type with spaces"), StartStep: "start", Steps: []ext.StepDef{{Name: "start"}}},
+		{Type: ext.WFType("valid_last"), StartStep: "start", Steps: []ext.StepDef{{Name: "start"}}},
 	}
 
 	err := s.registry.PutTypes(ctx, "w:worker-1", defs)
@@ -140,25 +139,24 @@ func (s *RegistryTestSuite) TestPutTypes_EmptyCatalogWritesNothing() {
 	s.Empty(entries)
 }
 
-func (s *RegistryTestSuite) TestRegistry_GetEventDef_ReturnsZeroForUnknownEvent() {
+func (s *RegistryTestSuite) TestRegistry_GetStepDef_ReturnsErrorForUnknownStep() {
 	ctx := context.Background()
 	def := ext.WorkflowTypeDef{
-		Type:   ext.WFType("order_wf"),
-		Events: []ext.EventDef{{Name: "approve"}},
+		Type:      ext.WFType("order_wf"),
+		StartStep: "approve",
+		Steps:     []ext.StepDef{{Name: "approve", External: true}},
 	}
 
 	s.Require().NoError(s.registry.PutTypes(ctx, "w:worker-1", []ext.WorkflowTypeDef{def}))
 
-	ed, err := s.registry.GetEventDef(ctx, def.Type, "nonexistent")
-	s.Require().NoError(err)
-	s.Equal("", ed.Name)
-	s.Equal(uint32(0), ed.TimeoutMS)
+	_, err := s.registry.GetStepDef(ctx, def.Type, "nonexistent")
+	s.Require().ErrorIs(err, ErrStepNotRegistered)
 }
 
-func (s *RegistryTestSuite) TestRegistry_GetEventDef_ReturnsErrorForUnregisteredType() {
+func (s *RegistryTestSuite) TestRegistry_GetStepDef_ReturnsErrorForUnregisteredType() {
 	ctx := context.Background()
 
-	_, err := s.registry.GetEventDef(ctx, ext.WFType("unknown"), "ev")
+	_, err := s.registry.GetStepDef(ctx, ext.WFType("unknown"), "ev")
 	s.Require().ErrorIs(err, ErrWorkflowTypeNotRegistered)
 }
 

@@ -20,11 +20,11 @@ type RunStore interface {
 }
 
 // TypeRegistry is the interface Service uses to look up and store workflow type
-// definitions. The zero value of StartStepTimeoutMS means "use server default".
+// definitions. A zero step timeout means "use server default".
 type TypeRegistry interface {
 	PutTypes(ctx context.Context, workerID string, defs []ext.WorkflowTypeDef) error
-	GetStartStepTimeout(ctx context.Context, wfType ext.WFType) (uint32, error)
-	GetEventDef(ctx context.Context, wfType ext.WFType, eventName string) (ext.EventDef, error)
+	GetStartStep(ctx context.Context, wfType ext.WFType) (string, uint32, error)
+	GetStepDef(ctx context.Context, wfType ext.WFType, stepName string) (ext.StepDef, error)
 }
 
 type Service struct {
@@ -48,9 +48,12 @@ func (m *Service) Register(ctx context.Context, cmd ext.RegisterCmd) error {
 }
 
 func (m *Service) StartRun(ctx context.Context, cmd ext.StartCmd) error {
-	timeout, err := m.registry.GetStartStepTimeout(ctx, cmd.RunInfo.WFType)
+	stepName, timeout, err := m.registry.GetStartStep(ctx, cmd.RunInfo.WFType)
 	if err != nil {
 		return err
+	}
+	if stepName == "" {
+		return fmt.Errorf("workflow type %s has no registered start step", cmd.RunInfo.WFType)
 	}
 	if timeout == 0 {
 		timeout = uint32(m.config.StepTimeout.Milliseconds())
@@ -64,6 +67,7 @@ func (m *Service) StartRun(ctx context.Context, cmd ext.StartCmd) error {
 		Msg: &ext.Start{
 			Input:   cmd.Input,
 			Timeout: timeout,
+			Step:    stepName,
 		},
 	}
 
@@ -117,10 +121,17 @@ func (m *Service) Send(ctx context.Context, cmd ext.Command) error {
 		},
 	}
 
-	eventDef, err := m.registry.GetEventDef(ctx, runInfo.WFType, eventName)
-	if err == nil && eventDef.TimeoutMS > 0 {
-		directive.Msg.(*ext.Event).Timeout = eventDef.TimeoutMS
+	// External is an ingress authorization check. Internal callback events from
+	// child workflows bypass Service.Send and are intentionally validated only
+	// when they are dispatched by the run state machine.
+	stepDef, err := m.registry.GetStepDef(ctx, runInfo.WFType, eventName)
+	if err != nil {
+		return fmt.Errorf("event step %q is not registered: %w", eventName, err)
 	}
+	if !stepDef.External {
+		return fmt.Errorf("step %q is not externally triggerable", eventName)
+	}
+	directive.Msg.(*ext.Event).Timeout = stepDef.TimeoutMS
 
 	if err := m.store.PublishDirective(ctx, directive); err != nil {
 		return fmt.Errorf("failed to enqueue event directive: %w", err)

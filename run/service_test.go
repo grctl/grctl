@@ -35,8 +35,11 @@ func (f *fakeRunStore) PublishDirective(_ context.Context, d ext.Directive) erro
 }
 
 type fakeTypeRegistry struct {
+	startStep string
 	timeoutMS uint32
 	getErr    error
+	stepDefs  map[string]ext.StepDef
+	stepErr   error
 	putCalls  []struct {
 		workerID string
 		defs     []ext.WorkflowTypeDef
@@ -51,12 +54,18 @@ func (f *fakeTypeRegistry) PutTypes(_ context.Context, workerID string, defs []e
 	return nil
 }
 
-func (f *fakeTypeRegistry) GetStartStepTimeout(_ context.Context, _ ext.WFType) (uint32, error) {
-	return f.timeoutMS, f.getErr
+func (f *fakeTypeRegistry) GetStartStep(_ context.Context, _ ext.WFType) (string, uint32, error) {
+	return f.startStep, f.timeoutMS, f.getErr
 }
 
-func (f *fakeTypeRegistry) GetEventDef(_ context.Context, _ ext.WFType, _ string) (ext.EventDef, error) {
-	return ext.EventDef{}, nil
+func (f *fakeTypeRegistry) GetStepDef(_ context.Context, _ ext.WFType, stepName string) (ext.StepDef, error) {
+	if f.stepErr != nil {
+		return ext.StepDef{}, f.stepErr
+	}
+	if stepDef, ok := f.stepDefs[stepName]; ok {
+		return stepDef, nil
+	}
+	return ext.StepDef{}, jsstore.ErrStepNotRegistered
 }
 
 type ServiceSuite struct {
@@ -68,7 +77,7 @@ type ServiceSuite struct {
 
 func (s *ServiceSuite) SetupTest() {
 	s.store = &fakeRunStore{}
-	s.registry = &fakeTypeRegistry{}
+	s.registry = &fakeTypeRegistry{startStep: "start"}
 	s.svc = NewService(s.store, &config.DefaultsConfig{StepTimeout: 5 * time.Minute}, s.registry, metrics.NewNoopRecorder())
 }
 
@@ -106,6 +115,7 @@ func (s *ServiceSuite) TestStartRun_UnregisteredType() {
 
 func (s *ServiceSuite) TestStartRun_UsesRegisteredTimeout() {
 	s.registry.timeoutMS = 10000
+	s.registry.startStep = "initialize"
 	cmd := ext.StartCmd{RunInfo: ext.RunInfo{WFType: "my-workflow"}}
 
 	err := s.svc.StartRun(context.Background(), cmd)
@@ -114,6 +124,7 @@ func (s *ServiceSuite) TestStartRun_UsesRegisteredTimeout() {
 	start, ok := s.store.publishedDir.Msg.(*ext.Start)
 	s.True(ok)
 	s.Equal(uint32(10000), start.Timeout)
+	s.Equal("initialize", start.Step)
 }
 
 func (s *ServiceSuite) TestStartRun_FallsBackToConfigTimeout() {
@@ -126,6 +137,62 @@ func (s *ServiceSuite) TestStartRun_FallsBackToConfigTimeout() {
 	start, ok := s.store.publishedDir.Msg.(*ext.Start)
 	s.True(ok)
 	s.Equal(uint32(5*time.Minute.Milliseconds()), start.Timeout)
+}
+
+func (s *ServiceSuite) TestStartRun_RejectsEmptyStartStep() {
+	s.registry.startStep = ""
+
+	err := s.svc.StartRun(context.Background(), ext.StartCmd{RunInfo: ext.RunInfo{WFType: "workflow"}})
+
+	s.ErrorContains(err, "no registered start step")
+}
+
+func (s *ServiceSuite) TestSend_RejectsUnknownStep() {
+	wfID := ext.NewWFID()
+	s.store.runInfo = ext.RunInfo{WFID: wfID, Status: ext.RunStatusRunning}
+	s.registry.stepErr = jsstore.ErrStepNotRegistered
+
+	err := s.svc.Send(context.Background(), ext.Command{Msg: &ext.EventCmd{
+		WFID: wfID, EventName: "missing",
+	}})
+
+	s.True(errors.Is(err, jsstore.ErrStepNotRegistered))
+	s.Empty(s.store.publishedDir.ID)
+}
+
+func (s *ServiceSuite) TestSend_RejectsInternalStep() {
+	wfID := ext.NewWFID()
+	s.store.runInfo = ext.RunInfo{WFID: wfID, Status: ext.RunStatusRunning}
+	s.registry.stepDefs = map[string]ext.StepDef{
+		"internal": {Name: "internal"},
+	}
+
+	err := s.svc.Send(context.Background(), ext.Command{Msg: &ext.EventCmd{
+		WFID: wfID, EventName: "internal",
+	}})
+
+	s.ErrorContains(err, "not externally triggerable")
+	s.Empty(s.store.publishedDir.ID)
+}
+
+func (s *ServiceSuite) TestSend_PublishesExternalStepWithRegisteredTimeout() {
+	wfID := ext.NewWFID()
+	payload := any("yes")
+	s.store.runInfo = ext.RunInfo{WFID: wfID, Status: ext.RunStatusRunning}
+	s.registry.stepDefs = map[string]ext.StepDef{
+		"approved": {Name: "approved", TimeoutMS: 30000, External: true},
+	}
+
+	err := s.svc.Send(context.Background(), ext.Command{Msg: &ext.EventCmd{
+		WFID: wfID, EventName: "approved", Payload: &payload,
+	}})
+
+	s.NoError(err)
+	s.Equal(ext.DirectiveKindEvent, s.store.publishedDir.Kind)
+	event, ok := s.store.publishedDir.Msg.(*ext.Event)
+	s.True(ok)
+	s.Equal(uint32(30000), event.Timeout)
+	s.Equal("yes", *event.Payload.(*any))
 }
 
 func (s *ServiceSuite) TestRegister_DelegatesToRegistry() {

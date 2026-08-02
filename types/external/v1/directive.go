@@ -31,6 +31,7 @@ const DirectiveKindCancel DirectiveKind = "cancel"
 
 // Client -> Server -> Worker
 const DirectiveKindStart DirectiveKind = "start"
+
 const DirectiveKindEvent DirectiveKind = "event"
 
 // Worker -> Server
@@ -64,10 +65,11 @@ type DirectiveMessage interface {
 type Start struct {
 	Input   any    `json:"input" msgpack:"input"`
 	Timeout uint32 `json:"timeout_ms" msgpack:"timeout_ms"`
+	Step    string `json:"step" msgpack:"step"`
 }
 
 func (s Start) StepName() string {
-	return "start"
+	return s.Step
 }
 
 func (s Start) TimeoutMS() uint32 {
@@ -77,6 +79,7 @@ func (s Start) TimeoutMS() uint32 {
 type Step struct {
 	Name    string `json:"step_name" msgpack:"step_name"`
 	Timeout uint32 `json:"timeout_ms" msgpack:"timeout_ms"`
+	Payload any    `json:"payload" msgpack:"payload"`
 }
 
 func (s Step) StepName() string {
@@ -120,6 +123,11 @@ type Terminate struct {
 	Reason string `json:"reason" msgpack:"reason"`
 }
 
+// DirectiveKindEvent represents an event entering the server or being stored
+// in a workflow inbox. Events retain their event-specific name, payload, and
+// sequence metadata through ingress and inbox processing. When an event is
+// selected for execution, the server normalizes it into a DirectiveKindStep;
+// workers never receive an Event directive.
 type Event struct {
 	EventSeqID *uint64 `json:"event_seq_id,omitempty" msgpack:"event_seq_id,omitempty"`
 	EventName  string  `json:"event_name" msgpack:"event_name"`

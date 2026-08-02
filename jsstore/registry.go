@@ -18,6 +18,10 @@ import (
 // workflow type.
 var ErrWorkflowTypeNotRegistered = errors.New("workflow type not registered")
 
+// ErrStepNotRegistered is returned when a workflow type exists but does not
+// define the requested step.
+var ErrStepNotRegistered = errors.New("step not registered")
+
 // RegistryEntry is the durable record of a single workflow type: its structural
 // definition plus provenance for debugging. Exactly one entry is retained per
 // type via per-subject rollup.
@@ -46,6 +50,11 @@ func NewWorkflowTypeRegistry(js jetstream.JetStream, stream jetstream.Stream) *W
 func (r *WorkflowTypeRegistry) PutTypes(ctx context.Context, workerID string, defs []ext.WorkflowTypeDef) error {
 	if len(defs) == 0 {
 		return nil
+	}
+	for _, def := range defs {
+		if err := validateWorkflowTypeDef(def); err != nil {
+			return err
+		}
 	}
 
 	registeredAt := time.Now().UTC()
@@ -81,6 +90,34 @@ func (r *WorkflowTypeRegistry) PutTypes(ctx context.Context, workerID string, de
 	return nil
 }
 
+func validateWorkflowTypeDef(def ext.WorkflowTypeDef) error {
+	if def.Type == "" {
+		return errors.New("workflow type cannot be empty")
+	}
+	if def.StartStep == "" {
+		return fmt.Errorf("workflow type %s has no start step", def.Type)
+	}
+
+	seen := make(map[string]struct{}, len(def.Steps))
+	startRegistered := false
+	for _, step := range def.Steps {
+		if step.Name == "" {
+			return fmt.Errorf("workflow type %s contains an empty step name", def.Type)
+		}
+		if _, ok := seen[step.Name]; ok {
+			return fmt.Errorf("workflow type %s contains duplicate step %q", def.Type, step.Name)
+		}
+		seen[step.Name] = struct{}{}
+		if step.Name == def.StartStep {
+			startRegistered = true
+		}
+	}
+	if !startRegistered {
+		return fmt.Errorf("workflow type %s start step %q is not registered", def.Type, def.StartStep)
+	}
+	return nil
+}
+
 // GetType returns the stored definition for one workflow type via direct-get.
 // Returns ErrWorkflowTypeNotRegistered if the type has never been registered.
 func (r *WorkflowTypeRegistry) GetType(ctx context.Context, wfType ext.WFType) (RegistryEntry, error) {
@@ -101,31 +138,36 @@ func (r *WorkflowTypeRegistry) GetType(ctx context.Context, wfType ext.WFType) (
 	return entry, nil
 }
 
-// GetStartStepTimeout returns the start step timeout in milliseconds for the
-// given workflow type. Returns ErrWorkflowTypeNotRegistered if the type has
-// never been registered.
-func (r *WorkflowTypeRegistry) GetStartStepTimeout(ctx context.Context, wfType ext.WFType) (uint32, error) {
+// GetStartStep returns the registered start step and its timeout in
+// milliseconds. Returns ErrWorkflowTypeNotRegistered if the type has never
+// been registered.
+func (r *WorkflowTypeRegistry) GetStartStep(ctx context.Context, wfType ext.WFType) (string, uint32, error) {
 	entry, err := r.GetType(ctx, wfType)
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
-	return entry.StartStepTimeoutMS, nil
-}
-
-// GetEventDef returns the EventDef for the given event name within a workflow
-// type definition. Returns a zero-value EventDef if the event name is not found.
-// Returns ErrWorkflowTypeNotRegistered if the type has never been registered.
-func (r *WorkflowTypeRegistry) GetEventDef(ctx context.Context, wfType ext.WFType, eventName string) (ext.EventDef, error) {
-	entry, err := r.GetType(ctx, wfType)
-	if err != nil {
-		return ext.EventDef{}, err
-	}
-	for _, ed := range entry.Events {
-		if ed.Name == eventName {
-			return ed, nil
+	for _, step := range entry.Steps {
+		if step.Name == entry.StartStep {
+			return step.Name, step.TimeoutMS, nil
 		}
 	}
-	return ext.EventDef{}, nil
+	return "", 0, fmt.Errorf("workflow type %s start step %q is not registered: %w", wfType, entry.StartStep, ErrStepNotRegistered)
+}
+
+// GetStepDef returns the step definition for the given name. Returns
+// ErrWorkflowTypeNotRegistered if the type has never been registered and
+// ErrStepNotRegistered if the step name is unknown.
+func (r *WorkflowTypeRegistry) GetStepDef(ctx context.Context, wfType ext.WFType, stepName string) (ext.StepDef, error) {
+	entry, err := r.GetType(ctx, wfType)
+	if err != nil {
+		return ext.StepDef{}, err
+	}
+	for _, step := range entry.Steps {
+		if step.Name == stepName {
+			return step, nil
+		}
+	}
+	return ext.StepDef{}, fmt.Errorf("workflow type %s step %q is not registered: %w", wfType, stepName, ErrStepNotRegistered)
 }
 
 // ListTypes returns every registered type. It scans all registry subjects and

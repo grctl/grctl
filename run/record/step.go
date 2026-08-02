@@ -43,9 +43,24 @@ func StepStart(d ext.Directive, currentState ext.RunState, defaultTimeoutMS uint
 
 	runInfoUpdate := model.RunInfoRecord{Info: ri}
 
-	d.RunInfo = ri
+	payload, err := dispatchPayload(d.Msg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build worker step payload: %w", err)
+	}
+	dispatchD := ext.Directive{
+		ID:        d.ID,
+		Kind:      ext.DirectiveKindStep,
+		RunInfo:   ri,
+		Attempt:   d.Attempt,
+		Timestamp: d.Timestamp,
+		Msg: &ext.Step{
+			Name:    stepName,
+			Timeout: msg.TimeoutMS(),
+			Payload: payload,
+		},
+	}
 	workerTaskDispatch := model.WorkerTaskDispatch{
-		Directive: d,
+		Directive: dispatchD,
 	}
 
 	runState := currentState
@@ -72,6 +87,19 @@ func StepStart(d ext.Directive, currentState ext.RunState, defaultTimeoutMS uint
 
 	return records, nil
 
+}
+
+func dispatchPayload(msg ext.DirectiveMessage) (any, error) {
+	switch msg := msg.(type) {
+	case *ext.Start:
+		return msg.Input, nil
+	case *ext.Event:
+		return msg.Payload, nil
+	case *ext.Step:
+		return msg.Payload, nil
+	default:
+		return nil, fmt.Errorf("expected Start, Event, or Step message but got %T", msg)
+	}
 }
 
 func StepPickedUp(d ext.Directive, currentState ext.RunState) ([]model.Record, error) {

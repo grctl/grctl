@@ -84,7 +84,7 @@ func (s *TimerMsgHandlerTestSuite) TestStepTimeoutKindWithStartDirective() {
 				WFID: "wf-1",
 				ID:   "run-1",
 			},
-			Msg: &ext.Start{Input: nil, Timeout: 2000},
+			Msg: &ext.Start{Input: nil, Timeout: 2000, Step: "start"},
 		},
 	}
 	result := s.handler.Handle(context.Background(), timer, 1)

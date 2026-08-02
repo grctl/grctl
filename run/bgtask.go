@@ -215,6 +215,9 @@ func (h *BgTaskHandler) handleNotifyParentComplete(ctx context.Context, task ext
 	// queue's at-least-once redelivery: a republish carries the same Nats-Msg-Id, which
 	// JetStream drops within its duplicate window. Retries are far quicker than that
 	// window, so in practice the parent sees the callback exactly once.
+	// This callback intentionally bypasses Service.Send: the parent callback
+	// step may be internal and is authorized by the child-workflow relationship,
+	// not by external event ingress.
 	directive := ext.Directive{
 		ID:        ext.DirectiveID("notify." + string(task.DeduplicationID)),
 		Kind:      ext.DirectiveKindEvent,

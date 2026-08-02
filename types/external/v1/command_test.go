@@ -20,14 +20,13 @@ func TestRegisterCmd_RoundTrip(t *testing.T) {
 				{
 					Type:      WFType("order_wf"),
 					StartStep: "start",
-					Steps:     []string{"reserve", "charge"},
-					Events:    []EventDef{{Name: "approve"}},
+					Steps:     []StepDef{{Name: "start"}, {Name: "reserve"}, {Name: "charge", External: true}, {Name: "approve", External: true}},
 					Queries:   []string{"status"},
 				},
 				{
 					Type:      WFType("payment_wf"),
 					StartStep: "begin",
-					Steps:     []string{"authorize"},
+					Steps:     []StepDef{{Name: "begin"}, {Name: "authorize"}},
 				},
 			},
 		},
@@ -87,37 +86,35 @@ func TestCommand_SenderID_RoundTrip(t *testing.T) {
 	require.Equal(t, cmd.SenderID, decoded.SenderID)
 }
 
-func TestEventDef_RoundTrip(t *testing.T) {
-	def := EventDef{Name: "order_placed", TimeoutMS: 5000}
+func TestStepDef_RoundTrip(t *testing.T) {
+	def := StepDef{Name: "order_placed", TimeoutMS: 5000, External: true}
 
 	data, err := msgpack.Marshal(&def)
 	require.NoError(t, err)
 
-	var decoded EventDef
+	var decoded StepDef
 	require.NoError(t, msgpack.Unmarshal(data, &decoded))
 	require.Equal(t, def, decoded)
 }
 
-func TestEventDef_Defaults(t *testing.T) {
-	def := EventDef{Name: "no_timeout"}
+func TestStepDef_Defaults(t *testing.T) {
+	def := StepDef{Name: "no_timeout"}
 
 	data, err := msgpack.Marshal(&def)
 	require.NoError(t, err)
 
-	var decoded EventDef
+	var decoded StepDef
 	require.NoError(t, msgpack.Unmarshal(data, &decoded))
 	require.Equal(t, def.Name, decoded.Name)
 	require.Equal(t, uint32(0), decoded.TimeoutMS)
 }
 
-func TestWorkflowTypeDef_WithEventDef_RoundTrip(t *testing.T) {
+func TestWorkflowTypeDef_WithStepDefs_RoundTrip(t *testing.T) {
 	def := WorkflowTypeDef{
-		Type:               WFType("order_wf"),
-		StartStep:          "start",
-		Steps:              []string{"reserve", "charge"},
-		Events:             []EventDef{{Name: "approve", TimeoutMS: 3000}},
-		Queries:            []string{"status"},
-		StartStepTimeoutMS: 10000,
+		Type:      WFType("order_wf"),
+		StartStep: "start",
+		Steps:     []StepDef{{Name: "start", TimeoutMS: 10000}, {Name: "reserve"}, {Name: "charge"}, {Name: "approve", TimeoutMS: 3000, External: true}},
+		Queries:   []string{"status"},
 	}
 
 	data, err := msgpack.Marshal(&def)

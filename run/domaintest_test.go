@@ -83,7 +83,7 @@ func startDirective(input any) ext.Directive {
 		Timestamp: time.Now().UTC(),
 		Kind:      ext.DirectiveKindStart,
 		RunInfo:   testRunInfo(),
-		Msg:       &ext.Start{Input: input},
+		Msg:       &ext.Start{Input: input, Step: "start"},
 	}
 }
 

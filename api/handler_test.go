@@ -216,11 +216,10 @@ func (s *HandleStartCmdTestSuite) TestHandleRegister_PersistsAllTypes() {
 		{
 			Type:      ext.WFType("order_wf"),
 			StartStep: "start",
-			Steps:     []string{"reserve", "charge"},
-			Events:    []ext.EventDef{{Name: "approve"}},
+			Steps:     []ext.StepDef{{Name: "start"}, {Name: "reserve"}, {Name: "charge"}, {Name: "approve", External: true}},
 			Queries:   []string{"status"},
 		},
-		{Type: ext.WFType("payment_wf"), StartStep: "begin", Steps: []string{"authorize"}},
+		{Type: ext.WFType("payment_wf"), StartStep: "begin", Steps: []ext.StepDef{{Name: "begin"}, {Name: "authorize"}}},
 	}
 
 	registerCmd := ext.Command{
@@ -248,17 +247,19 @@ func (s *HandleStartCmdTestSuite) TestHandleRegister_PersistsAllTypes() {
 	}
 }
 
-func (s *HandleStartCmdTestSuite) TestHandleRegister_PersistsEventDefs() {
+func (s *HandleStartCmdTestSuite) TestHandleRegister_PersistsStepDefs() {
 	ctx := context.Background()
 	defs := []ext.WorkflowTypeDef{
 		{
 			Type:      ext.WFType("order_wf"),
 			StartStep: "start",
-			Steps:     []string{"reserve", "charge"},
-			Events: []ext.EventDef{
-				{Name: "approve", TimeoutMS: 5000},
-				{Name: "cancel", TimeoutMS: 3000},
-				{Name: "no_timeout"},
+			Steps: []ext.StepDef{
+				{Name: "start"},
+				{Name: "reserve"},
+				{Name: "charge"},
+				{Name: "approve", TimeoutMS: 5000, External: true},
+				{Name: "cancel", TimeoutMS: 3000, External: true},
+				{Name: "no_timeout", External: true},
 			},
 			Queries: []string{"status"},
 		},
@@ -283,31 +284,29 @@ func (s *HandleStartCmdTestSuite) TestHandleRegister_PersistsEventDefs() {
 
 	entry, err := s.registry.GetType(ctx, ext.WFType("order_wf"))
 	s.Require().NoError(err)
-	s.Require().Len(entry.Events, 3)
+	s.Require().Len(entry.Steps, 6)
 
 	// Full timeout def
-	ed, err := s.registry.GetEventDef(ctx, ext.WFType("order_wf"), "approve")
+	ed, err := s.registry.GetStepDef(ctx, ext.WFType("order_wf"), "approve")
 	s.Require().NoError(err)
 	s.Equal("approve", ed.Name)
 	s.Equal(uint32(5000), ed.TimeoutMS)
 
 	// Timeout without handler
-	ed, err = s.registry.GetEventDef(ctx, ext.WFType("order_wf"), "cancel")
+	ed, err = s.registry.GetStepDef(ctx, ext.WFType("order_wf"), "cancel")
 	s.Require().NoError(err)
 	s.Equal("cancel", ed.Name)
 	s.Equal(uint32(3000), ed.TimeoutMS)
 
 	// No timeout at all
-	ed, err = s.registry.GetEventDef(ctx, ext.WFType("order_wf"), "no_timeout")
+	ed, err = s.registry.GetStepDef(ctx, ext.WFType("order_wf"), "no_timeout")
 	s.Require().NoError(err)
 	s.Equal("no_timeout", ed.Name)
 	s.Equal(uint32(0), ed.TimeoutMS)
 
-	// Unknown event returns zero value
-	ed, err = s.registry.GetEventDef(ctx, ext.WFType("order_wf"), "nonexistent")
-	s.Require().NoError(err)
-	s.Empty(ed.Name)
-	s.Equal(uint32(0), ed.TimeoutMS)
+	// Unknown step returns a typed error.
+	_, err = s.registry.GetStepDef(ctx, ext.WFType("order_wf"), "nonexistent")
+	s.Require().ErrorIs(err, jsstore.ErrStepNotRegistered)
 }
 
 func (s *HandleStartCmdTestSuite) TestHandleRegister_EmptyCatalogAcksAndWritesNothing() {

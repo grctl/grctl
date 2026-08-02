@@ -130,31 +130,6 @@ func RunCancelled(d ext.Directive) (ext.HistoryEvent, error) {
 	return e, nil
 }
 
-func StepStarted(d ext.Directive) (ext.HistoryEvent, error) {
-	var stepName string
-	if d.Kind == ext.DirectiveKindStart {
-		stepName = "start"
-	} else {
-		msg, ok := d.Msg.(*ext.Step)
-		if !ok {
-			return ext.HistoryEvent{}, fmt.Errorf("expected StepResult directive but got %T", d.Msg)
-		}
-		stepName = msg.Name
-	}
-
-	e := ext.HistoryEvent{
-		WFID:      d.RunInfo.WFID,
-		RunID:     d.RunInfo.ID,
-		Timestamp: time.Now().UTC(),
-		Kind:      ext.HistoryKindStepStarted,
-		Msg: ext.StepStarted{
-			StepName: stepName,
-		},
-	}
-
-	return e, nil
-}
-
 func StepPickedUp(d ext.Directive) (ext.HistoryEvent, error) {
 	msg, ok := d.Msg.(*ext.StepPickedUp)
 	if !ok {

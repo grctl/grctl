@@ -46,6 +46,32 @@ func TestStepPickedUp(t *testing.T) {
 func TestStep(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("an event is normalized to a step for worker dispatch", func(t *testing.T) {
+		payload := map[string]any{"approved": true}
+		d := eventDirective("approved", payload)
+		eventSeqID := uint64(7)
+		d.Msg.(*ext.Event).EventSeqID = &eventSeqID
+
+		records, err := planTransition(ctx, d, stepSnapshot("previous-step"), 0, 0)
+		require.NoError(t, err)
+
+		var dispatched model.WorkerTaskDispatch
+		for _, record := range records {
+			if candidate, ok := record.(model.WorkerTaskDispatch); ok {
+				dispatched = candidate
+				break
+			}
+		}
+		require.NotEmpty(t, dispatched.Directive.ID)
+		require.Equal(t, d.ID, dispatched.Directive.ID)
+		require.Equal(t, ext.DirectiveKindStep, dispatched.Directive.Kind)
+		msg, ok := dispatched.Directive.Msg.(*ext.Step)
+		require.True(t, ok)
+		require.Equal(t, "approved", msg.Name)
+		require.Equal(t, payload, msg.Payload)
+		require.Equal(t, ext.RunStateStep, newRecordSet(t, records).finalRunState().Kind)
+	})
+
 	t.Run("a workflow starts by running its first step", func(t *testing.T) {
 		records, err := plan(ctx, startDirective(nil), emptySnapshot(), 0, 0)
 		require.NoError(t, err)
